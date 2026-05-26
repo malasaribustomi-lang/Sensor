@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kamera Sensor Gerak & Bel</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            text-align: center;
+            background-color: #f0f2f5;
+            margin: 20px;
+        }
+        .container {
+            max-width: 500px;
+            margin: auto;
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+        }
+        #video {
+            width: 100%;
+            border-radius: 8px;
+            background-color: #222;
+            transform: scaleX(-1); /* Efek cermin */
+        }
+        #canvas { display: none; } 
+        
+        .status {
+            font-size: 1.2em;
+            font-weight: bold;
+            margin: 15px 0;
+            padding: 10px;
+            border-radius: 5px;
+        }
+        .aman { background-color: #e2e3e5; color: #383d41; }
+        .aktif { background-color: #d4edda; color: #155724; }
+        .terdeteksi { background-color: #f8d7da; color: #721c24; animation: blink 0.5s infinite; }
+        
+        /* Gaya untuk Notifikasi Berhasil */
+        #notif-berhasil {
+            display: none;
+            background-color: #28a745;
+            color: white;
+            padding: 10px;
+            border-radius: 5px;
+            font-weight: bold;
+            margin-bottom: 15px;
+            animation: fadeIn 0.3s;
+        }
+
+        button {
+            padding: 12px 24px;
+            font-size: 16px;
+            font-weight: bold;
+            color: white;
+            background-color: #007bff;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+        button:hover { background-color: #0056b3; }
+
+        @keyframes blink {
+            50% { opacity: 0.5; }
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(-10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>🚨 Kamera Sensor Gerakan</h2>
+    <p>Aktifkan kamera, lalu buat gerakan di depan kamera untuk membunyikan bel.</p>
+    
+    <div id="notif-berhasil">🎉 Berhasil! Sistem Aktif & Kamera Berjalan.</div>
+
+    <video id="video" autoplay playsinline></video>
+    <canvas id="canvas"></canvas>
+
+    <div id="status-box" class="status aman">Status: Belum Aktif</div>
+    
+    <button id="btn-aktif" onclick="mulaiSensor()">Aktifkan Sensor & Suara</button>
+</div>
+
+<script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const statusBox = document.getElementById('status-box');
+    const notifBerhasil = document.getElementById('notif-berhasil');
+    const btnAktif = document.getElementById('btn-aktif');
+    
+    let infoGambarLama = null;
+    let audioCtx = null;
+    let sensorAktif = false;
+
+    // FUNGSI SUARA BEL DIGITAL
+    function bunyikanBel() {
+        if (!audioCtx) return;
+        
+        let oscillator = audioCtx.createOscillator();
+        let gainNode = audioCtx.createGain();
+        
+        oscillator.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        
+        oscillator.type = 'sine'; 
+        oscillator.frequency.setValueAtTime(880, audioCtx.currentTime); // Nada Ting!
+        
+        gainNode.gain.setValueAtTime(0.5, audioCtx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4); 
+        
+        oscillator.start();
+        oscillator.stop(audioCtx.currentTime + 0.4);
+    }
+
+    // AKTIFKAN SENSOR KETIKA TOMBOL DIPENCET
+    function mulaiSensor() {
+        if (!audioCtx) {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+
+        navigator.mediaDevices.getUserMedia({ video: true })
+        .then(stream => {
+            video.srcObject = stream;
+            sensorAktif = true;
+            
+            // 1. Munculkan tulisan "Berhasil"
+            notifBerhasil.style.display = "block";
+            
+            // 2. Ubah status menjadi aktif bekerja
+            statusBox.innerText = "Status: Memantau Gerakan... 🟢";
+            statusBox.className = "status aktif";
+            
+            // Sembunyikan tombol agar tidak dipencet dua kali
+            btnAktif.style.display = "none"; 
+
+            // Hilangkan tulisan berhasil setelah 3 detik secara otomatis
+            setTimeout(() => {
+                notifBerhasil.style.display = "none";
+            }, 3000);
+            
+            // Mulai deteksi gerakan
+            setTimeout(cekGerakan, 1000); 
+        })
+        .catch(err => {
+            alert("Gagal membuka kamera. Pastikan izin diberikan.");
+            console.error(err);
+        });
+    }
+
+    // LOGIKA DETEKSI GERAKAN
+    function cekGerakan() {
+        if (!sensorAktif) return;
+
+        canvas.width = 64;
+        canvas.height = 48;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        
+        const gambarSekarang = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const dataSekarang = gambarSekarang.data;
+
+        if (infoGambarLama) {
+            let jumlahPikselBerubah = 0;
+            const ambangSensitivitas = 30; 
+
+            for (let i = 0; i < dataSekarang.length; i += 4) {
+                const rDiff = Math.abs(dataSekarang[i] - infoGambarLama[i]);     
+                const gDiff = Math.abs(dataSekarang[i+1] - infoGambarLama[i+1]); 
+                const bDiff = Math.abs(dataSekarang[i+2] - infoGambarLama[i+2]); 
+
+                if ((rDiff + gDiff + bDiff) / 3 > ambangSensitivitas) {
+                    jumlahPikselBerubah++;
+                }
+            }
+
+            const totalPiksel = canvas.width * canvas.height;
+            const persentaseGerakan = (jumlahPikselBerubah / totalPiksel) * 100;
+
+            // Jika ada gerakan di atas 5% area layar
+            if (persentaseGerakan > 5) {
+                statusBox.innerText = "🚨 GERAKAN TERDETEKSI!";
+                statusBox.className = "status terdeteksi";
+                bunyikanBel();
+
+                // Kembalikan ke status memantau jika gerakan hilang
+                setTimeout(() => {
+                    if (statusBox.className === "status terdeteksi") {
+                        statusBox.innerText = "Status: Memantau Gerakan... 🟢";
+                        statusBox.className = "status aktif";
+                    }
+                }, 1000);
+            }
+        }
+
+        infoGambarLama = dataSekarang;
+        setTimeout(cekGerakan, 100);
+    }
+</script>
+
+</body>
+</html>
